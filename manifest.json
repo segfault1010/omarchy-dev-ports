@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "dharmendra.dev-ports",
+  "name": "Dev Ports",
+  "version": "1.0.0",
+  "author": "dharmendra",
+  "description": "Inspect local listening dev server ports, open them in your browser, copy URLs, or stop stuck processes",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Dev Ports",
+    "description": "View active local dev ports, open URLs, copy addresses, and stop stuck servers",
+    "category": "Development",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "license": "MIT"
+}

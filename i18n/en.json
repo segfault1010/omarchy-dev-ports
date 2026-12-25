@@ -1,0 +1,34 @@
+{
+  "widget.tooltip.idle": "Dev Ports — no active dev servers",
+  "widget.tooltip.active": {
+    "one": "Dev Ports — %1 active service",
+    "other": "Dev Ports — %1 active services"
+  },
+  "panel.title": "Dev Ports",
+  "panel.subtitle": {
+    "one": "%1 listening port",
+    "other": "%1 listening ports"
+  },
+  "panel.filter.dev": "Dev",
+  "panel.filter.all": "All",
+  "panel.filter.placeholder": "Filter by port, process, or type...",
+  "panel.action.refresh": "Refresh",
+  "panel.action.open": "Open in browser",
+  "panel.action.copy": "Copy address",
+  "panel.action.stop": "Stop process",
+  "panel.action.confirmStop": "Stop?",
+  "panel.empty.dev": "No dev servers or local APIs detected",
+  "panel.empty.all": "No listening TCP ports found",
+  "panel.empty.hint": "Click \"All\" to show internal RPC & system ports",
+  "panel.status.copied": "Copied %1",
+  "panel.status.opened": "Opened %1",
+  "panel.status.stopped": "Sent stop signal to PID %1",
+  "panel.status.error": "Could not scan listening ports",
+  "panel.row.pid": "PID %1",
+  "panel.row.noProcess": "unknown",
+  "panel.kind.dev": "WEB",
+  "panel.kind.ai": "API",
+  "panel.kind.db": "DB",
+  "panel.kind.internal": "RPC",
+  "panel.kind.system": "SYS"
+}
