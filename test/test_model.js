@@ -85,4 +85,16 @@ assert.strictEqual(ctx.formatUrl("::1", 8080), "http://localhost:8080");
 assert.strictEqual(ctx.formatUrl("192.168.1.5", 9000), "http://192.168.1.5:9000");
 assert.strictEqual(ctx.formatUrl("127.0.0.1", 99999), "");
 
+// 7. Scanned entry normalization & PID-reuse identity checks
+const normalized = ctx.normalizeScannedEntries([
+  { port: 3000, host: "127.0.0.1", process: "node", comm: "node", pid: 4242, startTime: "98765", rssKb: 65536 },
+  { port: 631, host: "::1", process: "cupsd", comm: "", pid: 0, startTime: "", rssKb: 0 }
+]);
+assert.strictEqual(normalized.length, 2);
+assert.strictEqual(ctx.hasVerifiedIdentity(normalized[0]), true);
+assert.strictEqual(ctx.hasVerifiedIdentity(normalized[1]), false, "missing startTime cannot be stopped");
+assert.strictEqual(ctx.matchesConfirmIdentity(normalized[0], 4242, 3000, "98765", "node"), true);
+assert.strictEqual(ctx.matchesConfirmIdentity(normalized[0], 4242, 3000, "99999", "node"), false, "mismatched startTime must not match");
+assert.strictEqual(ctx.matchesConfirmIdentity(normalized[0], 4242, 3000, "98765", "other"), false, "mismatched comm must not match");
+
 console.log("All PortsModel tests passed!");

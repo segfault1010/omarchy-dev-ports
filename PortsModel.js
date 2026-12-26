@@ -230,6 +230,85 @@ function kindSortOrder(kind) {
   return 4
 }
 
+function normalizeScannedEntries(rawEntries) {
+  var list = Array.isArray(rawEntries) ? rawEntries : []
+  var seen = {}
+  var results = []
+
+  for (var i = 0; i < list.length; i++) {
+    var entry = list[i]
+    if (!entry) continue
+
+    var port = Number(entry.port)
+    if (!isValidPort(port)) continue
+
+    var host = clampString(entry.host || "", 64)
+    var pid = isValidPid(entry.pid) ? Number(entry.pid) : 0
+    var key = String(port) + "|" + String(pid)
+    if (seen[key]) continue
+    seen[key] = true
+
+    var url = formatUrl(host, port)
+    if (!url) continue
+
+    var processName = clampString(entry.process || "", 64)
+    var comm = typeof entry.comm === "string" ? entry.comm.slice(0, 64) : ""
+    var startTime = /^\d+$/.test(String(entry.startTime || "")) ? String(entry.startTime) : ""
+    var rssKb = Number(entry.rssKb)
+    if (!isFinite(rssKb) || rssKb < 0) rssKb = 0
+
+    var kind = classifyPort(port, processName, host)
+
+    results.push({
+      port: port,
+      host: host,
+      displayHost: formatHostForDisplay(host),
+      url: url,
+      copyValue: copyTargetFor(kind, host, port),
+      process: processName,
+      comm: comm,
+      pid: pid,
+      startTime: startTime,
+      rssKb: Math.floor(rssKb),
+      kind: kind,
+      openable: isOpenableKind(kind),
+      isSystem: kind === "system"
+    })
+
+    if (results.length >= MAX_PORTS) break
+  }
+
+  results.sort(function(a, b) {
+    var ka = kindSortOrder(a.kind)
+    var kb = kindSortOrder(b.kind)
+    if (ka !== kb) return ka - kb
+    if (a.port !== b.port) return a.port - b.port
+    return a.pid - b.pid
+  })
+
+  return results
+}
+
+function hasVerifiedIdentity(portItem) {
+  return !!(
+    portItem &&
+    isValidPid(portItem.pid) &&
+    isValidPort(portItem.port) &&
+    /^\d+$/.test(String(portItem.startTime || ""))
+  )
+}
+
+function matchesConfirmIdentity(portItem, confirmPid, confirmPort, confirmStartTime, confirmComm) {
+  if (!hasVerifiedIdentity(portItem)) return false
+  if (!confirmStartTime) return false
+  return (
+    portItem.pid === confirmPid &&
+    portItem.port === confirmPort &&
+    String(portItem.startTime) === String(confirmStartTime) &&
+    String(portItem.comm || "") === String(confirmComm || "")
+  )
+}
+
 function parseSsOutput(rawText) {
   var text = String(rawText || "")
   if (!text) return []
@@ -265,7 +344,9 @@ function parseSsOutput(rawText) {
       url: url,
       copyValue: copyTargetFor(kind, ep.host, ep.port),
       process: info.process,
+      comm: "",
       pid: info.pid,
+      startTime: "",
       rssKb: 0,
       kind: kind,
       openable: isOpenableKind(kind),

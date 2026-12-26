@@ -15,21 +15,20 @@ An Omarchy shell bar widget for inspecting local listening TCP ports, opening we
   - **`SYS`** — System daemons such as DNS (`:53`) and CUPS (`:631`)
 - **No surprise 404s**: The **Open in browser** button is shown only for `WEB` servers.
 - **Smart copy**: Copies `http://localhost:<port>` for `WEB`/`API` servers and `localhost:<port>` for `DB`/`RPC`/`SYS` sockets.
-- **Safe stop**: Two-step `Stop?` confirmation sends `SIGTERM` to the selected PID.
+- **Safe stop**: Two-step `Stop?` confirmation verifies the target process via Linux `pidfd_open`, `/proc/<pid>/stat` `starttime` and `comm`, and an active `ss` listener check on the exact port before sending `SIGTERM` with `pidfd_send_signal` — preventing PID-reuse mistakes.
 - **Live search**: Filter by port number, process name, host, PID, or badge label (`web`, `api`, `db`, `rpc`, `sys`).
 - **Zero idle overhead**: Refreshes every 3 seconds *only while the popup is open*; right-click the bar button to refresh manually.
-- **Security-first**: No network requests, no shell interpolation (uses `Process` argument arrays), `Text.PlainText` for all plugin display text, markup-escaped tooltips, and bounded output parsing.
+- **Security-first**: No network requests, no shell interpolation (uses `Process` argument arrays and `subprocess` with `shell=False`), `Text.PlainText` for all plugin display text, markup-escaped tooltips, and bounded output parsing.
 - **Theme & i18n ready**: Uses Omarchy `Style` and `Commons.Color` tokens and ships flat JSON translations under `i18n/`.
 
 ## Dependencies
 
 Standard Linux / Wayland desktop utilities:
 
-- `ss` (`iproute2`) — lists listening TCP sockets
-- `ps` (`procps-ng`) — reads RSS memory usage for listening PIDs
+- `python3` (3.9+ standard library, with Linux `pidfd_open` / `pidfd_send_signal`) — scans `/proc/<pid>/stat` & `VmRSS` and delivers race-free `SIGTERM`
+- `ss` (`iproute2`) — lists and re-verifies listening TCP sockets
 - `wl-copy` (`wl-clipboard`) — copies URLs/addresses to the clipboard
 - `xdg-open` (`xdg-utils`) — opens `WEB` server URLs in your default browser
-- `kill` (`util-linux` / coreutils) — sends `SIGTERM` after two-step confirmation
 
 ## Installation
 
@@ -57,6 +56,7 @@ omarchy plugin remove dharmendra.dev-ports
 
 ```bash
 node test/test_model.js
+python3 -m unittest test/test_port_ctl.py
 omarchy plugin validate .
 ```
 

@@ -12,6 +12,8 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  readonly property string ctlScriptPath: decodeURIComponent(String(Qt.resolvedUrl("port-ctl.py")).replace(/^file:\/\//, ""))
+
   property bool popupOpen: false
   property bool showAllPorts: false
   property string filterQuery: ""
@@ -21,15 +23,24 @@ BarWidget {
   property string statusMessage: ""
   property int confirmPid: 0
   property int confirmPort: 0
+  property string confirmStartTime: ""
+  property string confirmComm: ""
 
   readonly property int devCount: PortsModel.countDevPorts(root.ports)
   readonly property var visiblePorts: PortsModel.filterPorts(root.ports, root.filterQuery, root.showAllPorts)
   readonly property int displayCount: root.devCount
 
-  function close() {
-    popupOpen = false
+  function clearConfirm() {
     confirmPid = 0
     confirmPort = 0
+    confirmStartTime = ""
+    confirmComm = ""
+    confirmResetTimer.stop()
+  }
+
+  function close() {
+    popupOpen = false
+    clearConfirm()
   }
 
   function setStatus(msg) {
@@ -38,11 +49,22 @@ BarWidget {
   }
 
   function refreshPorts() {
-    if (ssProcess.running) return
+    if (scanProcess.running) return
     scanning = true
     scanError = ""
-    ssProcess.command = ["ss", "-tlnpH"]
-    ssProcess.running = true
+    scanProcess.buffer = ""
+    scanProcess.command = ["python3", root.ctlScriptPath, "scan"]
+    scanProcess.running = true
+  }
+
+  function reconcileConfirm(list) {
+    if (root.confirmPid <= 0) return
+    for (var i = 0; i < list.length; i++) {
+      if (PortsModel.matchesConfirmIdentity(list[i], root.confirmPid, root.confirmPort, root.confirmStartTime, root.confirmComm)) {
+        return
+      }
+    }
+    clearConfirm()
   }
 
   function openUrl(url) {
@@ -69,18 +91,27 @@ BarWidget {
   }
 
   function requestStop(portItem) {
-    if (!portItem || !PortsModel.isValidPid(portItem.pid)) return
-    if (root.confirmPid === portItem.pid && root.confirmPort === portItem.port) {
-      root.confirmPid = 0
-      root.confirmPort = 0
-      confirmResetTimer.stop()
-      killProcess.command = ["kill", "-TERM", String(portItem.pid)]
-      killProcess.running = true
-      setStatus(strings.t("panel.status.stopped").arg(Commons.I18n.formatNumber(portItem.pid)))
-      postKillRefreshTimer.restart()
+    if (!PortsModel.hasVerifiedIdentity(portItem)) return
+    if (stopProcess.running) return
+
+    if (PortsModel.matchesConfirmIdentity(portItem, root.confirmPid, root.confirmPort, root.confirmStartTime, root.confirmComm)) {
+      var targetPid = portItem.pid
+      var targetPort = portItem.port
+      var targetStart = String(portItem.startTime)
+      var targetComm = String(portItem.comm || "")
+      clearConfirm()
+      stopProcess.targetPid = targetPid
+      stopProcess.targetPort = targetPort
+      stopProcess.buffer = ""
+      var args = ["python3", root.ctlScriptPath, "stop", String(targetPid), String(targetPort), targetStart]
+      if (targetComm !== "") args.push(targetComm)
+      stopProcess.command = args
+      stopProcess.running = true
     } else {
       root.confirmPid = portItem.pid
       root.confirmPort = portItem.port
+      root.confirmStartTime = String(portItem.startTime)
+      root.confirmComm = String(portItem.comm || "")
       confirmResetTimer.restart()
     }
   }
@@ -106,8 +137,7 @@ BarWidget {
     if (popupOpen) {
       refreshPorts()
     } else {
-      confirmPid = 0
-      confirmPort = 0
+      clearConfirm()
     }
   }
 
@@ -125,10 +155,7 @@ BarWidget {
     interval: 4000
     repeat: false
     running: false
-    onTriggered: {
-      root.confirmPid = 0
-      root.confirmPort = 0
-    }
+    onTriggered: root.clearConfirm()
   }
 
   Timer {
@@ -148,69 +175,39 @@ BarWidget {
   }
 
   Process {
-    id: ssProcess
+    id: scanProcess
     property string buffer: ""
     stdout: SplitParser {
       splitMarker: ""
       onRead: function(chunk) {
-        if (ssProcess.buffer.length < 65536) {
-          ssProcess.buffer += chunk
+        if (scanProcess.buffer.length < 131072) {
+          scanProcess.buffer += chunk
         }
       }
     }
-    onStarted: ssProcess.buffer = ""
+    onStarted: scanProcess.buffer = ""
     onExited: function(exitCode) {
       if (exitCode !== 0) {
         root.scanning = false
         root.scanError = strings.t("panel.status.error")
         return
       }
-      var parsed = PortsModel.parseSsOutput(ssProcess.buffer)
-      var pids = []
-      var seenPid = {}
-      for (var i = 0; i < parsed.length; i++) {
-        var pid = parsed[i].pid
-        if (PortsModel.isValidPid(pid) && !seenPid[pid]) {
-          seenPid[pid] = true
-          pids.push(String(pid))
-        }
-      }
-      if (pids.length > 0 && !psProcess.running) {
-        psProcess.pendingPorts = parsed
-        psProcess.buffer = ""
-        psProcess.command = ["ps", "-o", "pid=,rss=", "-p", pids.join(",")]
-        psProcess.running = true
-      } else {
-        root.ports = parsed
+      var parsed = null
+      try {
+        parsed = JSON.parse(scanProcess.buffer)
+      } catch (err) {
         root.scanning = false
+        root.scanError = strings.t("panel.status.error")
+        return
       }
-    }
-  }
-
-  Process {
-    id: psProcess
-    property string buffer: ""
-    property var pendingPorts: []
-    stdout: SplitParser {
-      splitMarker: ""
-      onRead: function(chunk) {
-        if (psProcess.buffer.length < 32768) {
-          psProcess.buffer += chunk
-        }
+      if (!parsed || parsed.ok !== true || !Array.isArray(parsed.entries)) {
+        root.scanning = false
+        root.scanError = strings.t("panel.status.error")
+        return
       }
-    }
-    onExited: function(exitCode) {
-      var list = psProcess.pendingPorts || []
-      if (exitCode === 0) {
-        var memMap = PortsModel.parsePsMemory(psProcess.buffer)
-        for (var i = 0; i < list.length; i++) {
-          var pid = list[i].pid
-          if (memMap[pid] !== undefined) {
-            list[i].rssKb = memMap[pid]
-          }
-        }
-      }
-      root.ports = list
+      var normalized = PortsModel.normalizeScannedEntries(parsed.entries)
+      root.ports = normalized
+      root.reconcileConfirm(normalized)
       root.scanning = false
     }
   }
@@ -224,7 +221,45 @@ BarWidget {
   }
 
   Process {
-    id: killProcess
+    id: stopProcess
+    property string buffer: ""
+    property int targetPid: 0
+    property int targetPort: 0
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) {
+        if (stopProcess.buffer.length < 4096) {
+          stopProcess.buffer += chunk
+        }
+      }
+    }
+    onStarted: stopProcess.buffer = ""
+    onExited: function(exitCode) {
+      var res = null
+      try {
+        res = JSON.parse(stopProcess.buffer)
+      } catch (err) {
+        res = null
+      }
+      var pidLabel = Commons.I18n.formatNumber(stopProcess.targetPid)
+      var reason = res && typeof res.reason === "string" ? res.reason : ""
+      if (exitCode === 0 && res && res.ok === true) {
+        root.setStatus(strings.t("panel.status.stopped").arg(pidLabel))
+      } else if (reason === "pid_reused") {
+        root.setStatus(strings.t("panel.status.pidReused").arg(pidLabel))
+      } else if (reason === "port_changed") {
+        root.setStatus(strings.t("panel.status.portChanged").arg(pidLabel).arg(String(stopProcess.targetPort)))
+      } else if (reason === "exited") {
+        root.setStatus(strings.t("panel.status.alreadyExited").arg(pidLabel))
+      } else if (reason === "permission_denied") {
+        root.setStatus(strings.t("panel.status.stopDenied").arg(pidLabel))
+      } else if (reason === "unsupported") {
+        root.setStatus(strings.t("panel.status.stopUnsupported"))
+      } else {
+        root.setStatus(strings.t("panel.status.stopFailed").arg(pidLabel))
+      }
+      postKillRefreshTimer.restart()
+    }
   }
 
   WidgetButton {
@@ -417,7 +452,7 @@ BarWidget {
             delegate: Rectangle {
               id: rowCard
               required property var modelData
-              readonly property bool isConfirming: root.confirmPid === modelData.pid && root.confirmPort === modelData.port && modelData.pid > 0
+              readonly property bool isConfirming: PortsModel.matchesConfirmIdentity(modelData, root.confirmPid, root.confirmPort, root.confirmStartTime, root.confirmComm)
               readonly property string memLabel: PortsModel.formatMemory(modelData.rssKb)
 
               width: listColumn.width
@@ -558,9 +593,9 @@ BarWidget {
                     }
                   }
 
-                  // Stop / Confirm kill
+                  // Stop / Confirm kill (requires verified kernel process identity)
                   Rectangle {
-                    visible: modelData.pid > 0
+                    visible: PortsModel.hasVerifiedIdentity(modelData)
                     width: rowCard.isConfirming ? confirmLabel.implicitWidth + Style.space(12) : Style.space(26)
                     height: Style.space(26)
                     radius: Style.cornerRadius
